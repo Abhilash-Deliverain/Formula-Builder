@@ -201,21 +201,95 @@ document.getElementById('addConstant').addEventListener('click', () => {
 //   }
 // });
 
-// --- Verify formula syntax (with detailed error feedback + toasts) ---
+// --- Verify formula syntax with strong validation ---
 document.getElementById('verifyBtn').addEventListener('click', () => {
-  const tokens = Array.from(formulaBox.querySelectorAll('.token')).map(t =>
-    t.textContent.replace('×', '').trim()
-  );
-  const formula = tokens.join(' ').trim();
+  const rawTokens = Array.from(formulaBox.querySelectorAll('.token'));
 
-  if (!formula) {
+  if (rawTokens.length === 0) {
     showToast('Formula is empty.', 'warning');
     return;
   }
 
+
+  const tokens = rawTokens.map(t => {
+    return {
+      type: t.classList[1],          
+      value: t.firstChild.textContent.trim()
+    };
+  });
+
+  const isOperand = t =>
+    ['field', 'constant', 'aggregate'].includes(t.type);
+
+  const isOperator = t => t.type === 'operator';
+
+  // 1. Operator at START validation
+
+  if (isOperator(tokens[0])) {
+    const op = tokens[0].value;
+    if (!['+', '-'].includes(op)) {
+      showToast(`Expression cannot start with '${op}'`, 'error');
+      return;
+    }
+  }
+
+  // 2. Operator at END validation
+
+  const last = tokens[tokens.length - 1];
+  if (isOperator(last)) {
+    showToast(`Expression cannot end with '${last.value}'`, 'error');
+    return;
+  }
+
+  // 3. Validate token-by-token relationships
+
+  for (let i = 0; i < tokens.length - 1; i++) {
+    const a = tokens[i];
+    const b = tokens[i + 1];
+
+    // Operand → Operand (missing operator)
+    if (isOperand(a) && isOperand(b)) {
+      showToast(`Missing operator between '${a.value}' and '${b.value}'`, 'error');
+      return;
+    }
+
+    // Operator → Operator (except unary + or -)
+    if (isOperator(a) && isOperator(b)) {
+      if (!(i === 0 && ['+', '-'].includes(b.value))) {
+        showToast(`Invalid operator sequence '${a.value}${b.value}'`, 'error');
+        return;
+      }
+    }
+  }
+
+  // 4. Function validation (SUM(...))
+
+  rawTokens.forEach(t => {
+    if (t.classList.contains('aggregate')) {
+      const funcText = t.firstChild.textContent.trim(); // e.g. SUM
+      const next = t.nextSibling;
+
+      if (!next || next.textContent.trim() !== '(') {
+        return;
+      }
+
+      if (!t.value.includes('(') || !t.value.includes(')')) {
+        showToast(`Function '${funcText}' must contain parentheses`, 'error');
+        return;
+      }
+
+      const inner = t.value.substring(t.value.indexOf('(') + 1, t.value.lastIndexOf(')')).trim();
+      if (inner === "") {
+        showToast(`'${funcText}()' cannot be empty`, 'error');
+        return;
+      }
+    }
+  });
+
+  // 5. Parentheses balance (existing)
+  const formula = tokens.map(t => t.value).join(" ");
   const stripped = formula.replace(/[^-+*/0-9().]/g, '');
 
-  // --- Step 1: Check parentheses balance ---
   let depth = 0;
   for (let i = 0; i < stripped.length; i++) {
     if (stripped[i] === '(') depth++;
@@ -230,14 +304,7 @@ document.getElementById('verifyBtn').addEventListener('click', () => {
     return;
   }
 
-  // --- Step 2: Detect consecutive operators ---
-  if (/(\+|\-|\*|\/){2,}/.test(stripped)) {
-    const badSeq = stripped.match(/(\+|\-|\*|\/){2,}/)[0];
-    showToast(`Syntax Error: Invalid operator sequence '${badSeq}'`, 'error');
-    return;
-  }
-
-  // --- Step 3: Try JS evaluation for deeper syntax errors ---
+  // 6. Try evaluation (fallback)
   try {
     new Function(`return (${stripped})`);
     showToast('Formula syntax valid!', 'success');
@@ -247,6 +314,7 @@ document.getElementById('verifyBtn').addEventListener('click', () => {
       : err.message.includes('Unexpected end of input')
       ? 'Formula seems incomplete.'
       : err.message;
+
     showToast(`Syntax Error: ${msg}`, 'error');
   }
 });
